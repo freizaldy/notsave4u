@@ -1,0 +1,28 @@
+name: Auto Sync LPSE PUTR Cianjur
+
+on:
+  schedule:
+    - cron: '0 0 * * *' # Otomatis setiap hari jam 07:00 WIB
+  workflow_dispatch:    # Tombol jalankan manual di tab Actions
+
+permissions:
+  contents: write
+
+jobs:
+  sync-lpse:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Tes & Tarik Status LPSE Kabupaten Cianjur
+        run: |
+          HTTP_CODE=$(curl -s -o /tmp/lpse.html -w "%{http_code}" \
+            -A "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36" \
+            "https://spse.inaproc.id/cianjurkab/lelang")
+          echo "Status HTTP dari LPSE Cianjur: $HTTP_CODE"
+          if [ "$HTTP_CODE" != "200" ]; then
+            echo "INFO: Server LPSE memblokir IP datacenter GitHub (HTTP $HTTP_CODE). Data lokal tetap aman."
+            exit 0
+          fi
+          echo "BERHASIL: Koneksi ke LPSE Cianjur terbuka (HTTP 200)!"
