@@ -117,99 +117,75 @@ jobs:
                   return "Tata Ruang"
               return "Cipta Karya"
 
-          putr_keywords = [
-              # Instansi & bidang
+          putr_markers = [
               "dinas pekerjaan umum dan tata ruang",
               "pekerjaan umum dan tata ruang",
-              "pekerjaan umum",
-              "tata ruang",
               "dinas putr",
               "putr",
               "pupr",
-              "pu",
               "bina marga",
               "kebinamargaan",
               "cipta karya",
               "keciptakaryaan",
               "sumber daya air",
-              "sda",
               "pengairan",
-              "pju",
-              "penerangan jalan",
-              # Jalan, jembatan & konstruksi sipil
+              "tata ruang",
+              "rdtr",
+              "rtrw",
+          ]
+
+          technical_keywords = [
               "jalan",
               "ruas jalan",
+              "jembatan",
+              "preservasi",
+              "rekonstruksi",
+              "rehabilitasi",
               "pelebaran jalan",
-              "rehabilitasi jalan",
-              "rekonstruksi jalan",
               "pemeliharaan jalan",
-              "preservasi jalan",
-              "peningkatan jalan",
               "hotmix",
               "aspal",
-              "jembatan",
-              "rehabilitasi jembatan",
-              "penggantian jembatan",
-              "box culvert",
-              "gorong-gorong",
               "tpt",
               "talud",
               "bronjong",
-              "drainase",
               "irigasi",
               "bendung",
               "embung",
               "sungai",
-              "tanggul",
-              "air baku",
+              "drainase",
               "sanitasi",
-              # Gedung, tata ruang & konsultansi teknis
-              "gedung",
-              "bangunan gedung",
-              "renovasi",
-              "pembangunan",
-              "rehabilitasi",
-              "rekonstruksi",
-              "preservasi",
-              "rdtr",
-              "rtrw",
-              "perencanaan teknis",
+              "air baku",
+              "pju",
+              "penerangan jalan",
               "konsultan perencana",
-              "pengawasan",
               "konsultan pengawas",
+              "perencanaan teknis",
               "supervisi",
-              "kajian teknis",
-              "studi kelayakan",
-              "konstruksi",
-              # Wilayah Cianjur
-              "cianjur",
-              "cipanas",
-              "pacet",
-              "ciranjang",
-              "haurwangi",
-              "sukaluyu",
-              "cibeber",
-              "cilaku",
-              "karangtengah",
-              "warungkondang",
-              "gekbrong",
-              "sukanagara",
-              "pagelaran",
-              "tanggeung",
-              "cibinong",
-              "sindangbarang",
-              "agrabinta",
-              "leles",
-              "campaka",
-              "campakamulya",
-              "sukareshmi",
-              "cikalongkulon",
-              "mande",
-              "bojongpicung",
-              "takokak",
-              "kadupandak",
-              "cijati",
-              "cikadu",
+          ]
+
+          other_agency_markers = [
+              "dinas kesehatan",
+              "puskesmas",
+              "rsud",
+              "rumah sakit",
+              "dinas pendidikan",
+              "sdn",
+              "smpn",
+              "sekolah",
+              "dinas pertanian",
+              "pertanian",
+              "dinas perikanan",
+              "perikanan",
+              "dinas peternakan",
+              "dinas sosial",
+              "dinas perhubungan",
+              "dishub",
+              "dinas lingkungan hidup",
+              "dlh",
+              "satpol pp",
+              "dprd",
+              "sekretariat daerah",
+              "setda",
           ]
 
           putr_items = []
@@ -218,12 +194,25 @@ jobs:
                   continue
 
               title = pick_str(row, ["title", "name", "tenderName", "namaTender", "nama", "paket"], "")
-              row_blob = json.dumps(row, ensure_ascii=False).lower()
-
               if not title:
                   title = pick_str(row, ["id", "code", "tenderId", "kodeTender"], "Paket LPSE Cianjur")
 
-              if not any(k in row_blob for k in putr_keywords):
+              agency_text = pick_str(
+                  row,
+                  ["agency", "satker", "workUnit", "instansi", "LPSEAgency", "unitKerja"],
+                  "",
+              ).lower()
+              title_text = title.lower()
+              row_blob = json.dumps(row, ensure_ascii=False).lower()
+
+              has_putr_marker = any(m in f"{agency_text} {title_text}" for m in putr_markers)
+              has_other_agency = any(o in f"{agency_text} {title_text}" for o in other_agency_markers)
+              has_technical_kw = any(k in f"{title_text} {row_blob}" for k in technical_keywords)
+
+              if has_other_agency and "dinas pekerjaan umum dan tata ruang" not in agency_text and "putr" not in agency_text:
+                  continue
+
+              if not (has_putr_marker or has_technical_kw):
                   continue
 
               tahapan = pick_str(row, ["stage", "status", "tahapan", "phase"], "Proses Pengadaan")
@@ -244,30 +233,6 @@ jobs:
                   "gagalUlang": gagal_ulang,
               })
 
-          # Jika filter kata kunci menghasilkan 0 padahal raw_items ada, simpan seluruh raw_items asli dari cianjurkab
-          if not putr_items and raw_items:
-              for row in raw_items:
-                  if not isinstance(row, dict):
-                      continue
-                  title = pick_str(row, ["title", "name", "tenderName", "namaTender", "nama"], "")
-                  if not title:
-                      title = pick_str(row, ["id", "code", "tenderId"], "Paket LPSE Cianjur")
-                  tahapan = pick_str(row, ["stage", "status", "tahapan"], "Proses Pengadaan")
-                  putr_items.append({
-                      "kode": pick_str(row, ["id", "code", "tenderId", "kodeTender", "kode"], ""),
-                      "tanggal": pick_str(row, ["deadline", "endDate", "updatedAt", "tanggal"], "2026"),
-                      "nama": title,
-                      "bidang": infer_bidang(json.dumps(row, ensure_ascii=False).lower()),
-                      "jenis": pick_str(row, ["category", "procurementType", "jenis"], "Tender"),
-                      "tahapan": tahapan,
-                      "pagu": pick_int(row, ["pagu", "paguIdr", "ceiling", "budget"], 0),
-                      "hps": pick_int(row, ["hps", "hpsIdr", "ownerEstimate", "oe"], 0),
-                      "penawaran": pick_int(row, ["bid", "winningBid", "penawaran", "lowestBid"], 0),
-                      "peserta": pick_int(row, ["participantsCount", "participants", "peserta"], 0),
-                      "adendum": pick_int(row, ["addendumCount", "adendum"], 0),
-                      "gagalUlang": any(w in f"{title} {tahapan}".lower() for w in ["gagal", "ulang"]),
-                  })
-
           repo = Path(".")
           json_path = repo / "public" / "data" / "data-putr.json"
           json_path.parent.mkdir(parents=True, exist_ok=True)
@@ -281,11 +246,11 @@ jobs:
 
           wib = timezone(timedelta(hours=7))
           existing["updatedAt"] = datetime.now(wib).isoformat()
-          existing["source"] = "Apify LPSE Scraper (cianjurkab) — Data Asli"
+          existing["source"] = "LPSE Kabupaten Cianjur (cianjurkab) — Khusus Dinas PUTR"
           existing["items"] = putr_items
 
           json_path.write_text(json.dumps(existing, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-          print(f"Total item cianjurkab: {len(raw_items)} | Item tersimpan: {len(putr_items)}")
+          print(f"Total item cianjurkab: {len(raw_items)} | Lolos filter Dinas PUTR: {len(putr_items)}")
           EOF
 
       - name: Commit and Push JSON
@@ -296,6 +261,6 @@ jobs:
           if git diff --staged --quiet; then
             echo "Tidak ada perubahan pada public/data/data-putr.json."
           else
-            git commit -m "chore(data): sync Cianjur LPSE data [skip ci]"
+            git commit -m "chore(data): sync Cianjur Dinas PUTR data [skip ci]"
             git push origin main
           fi
