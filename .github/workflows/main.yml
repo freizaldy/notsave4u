@@ -2,7 +2,7 @@ name: Sync Cianjur Dinas PUTR via Apify
 
 on:
   schedule:
-    - cron: '0 0 * * *' # Jalan otomatis tiap hari jam 07:00 WIB (00:00 UTC)
+    - cron: '0 0 * * *'
   workflow_dispatch:
 
 permissions:
@@ -69,11 +69,20 @@ jobs:
           with urllib.request.urlopen(req, timeout=240) as resp:
               raw_items = json.loads(resp.read().decode("utf-8"))
 
+          if not isinstance(raw_items, list):
+              raw_items = []
+
+          if raw_items:
+              print("Sample keys item pertama:", list(raw_items[0].keys()))
+              print("Sample item pertama:", json.dumps(raw_items[0], ensure_ascii=False)[:600])
+
           def pick_str(d, keys, default=""):
               for k in keys:
                   v = d.get(k)
                   if isinstance(v, str) and v.strip():
                       return v.strip()
+                  if isinstance(v, (int, float)):
+                      return str(v)
               return default
 
           def pick_int(d, keys, default=0):
@@ -89,65 +98,175 @@ jobs:
 
           def infer_bidang(text):
               t = text.lower()
-              if any(w in t for w in ["jalan", "jembatan", "preservasi", "rekonstruksi", "tpt", "bina marga"]):
+              if any(w in t for w in [
+                  "jalan", "ruas jalan", "jembatan", "preservasi", "rekonstruksi",
+                  "rehabilitasi jalan", "rehabilitasi jembatan", "pelebaran jalan",
+                  "pemeliharaan jalan", "hotmix", "aspal", "tpt", "talud", "bronjong",
+                  "pju", "penerangan jalan", "bina marga", "kebinamargaan"
+              ]):
                   return "Bina Marga"
-              if any(w in t for w in ["irigasi", "sungai", "embung", "bendung", "sda", "sumber daya air", "air baku"]):
+              if any(w in t for w in [
+                  "irigasi", "jaringan irigasi", "saluran irigasi", "bendung",
+                  "bendungan", "embung", "sungai", "normalisasi sungai", "tanggul",
+                  "air baku", "spam", "sda", "sumber daya air", "pengairan"
+              ]):
                   return "Sumber Daya Air"
-              if any(w in t for w in ["tata ruang", "rdtr", "rtrw", "zonasi"]):
+              if any(w in t for w in [
+                  "tata ruang", "rdtr", "rtrw", "zonasi", "rencana detail tata ruang"
+              ]):
                   return "Tata Ruang"
               return "Cipta Karya"
 
-          # Frasa yang mengonfirmasi instansi / satker Dinas Pekerjaan Umum dan Tata Ruang
-          putr_markers = [
+          putr_keywords = [
+              # Instansi & bidang
               "dinas pekerjaan umum dan tata ruang",
               "pekerjaan umum dan tata ruang",
+              "pekerjaan umum",
+              "tata ruang",
               "dinas putr",
-              "putr kab. cianjur",
-              "putr kabupaten cianjur",
-              "putr cianjur",
-          ]
-
-          # Kata kunci dinas/instansi lain yang harus disingkirkan jika tidak terkait PUTR
-          exclude_markers = [
-              "dinas kesehatan", "rsud", "puskesmas", "dinas pendidikan",
-              "dinas perikanan", "dinas pertanian", "dinas perhubungan",
-              "dinas sosial", "dinas lingkungan hidup", "dprd", "sekretariat"
+              "putr",
+              "pupr",
+              "pu",
+              "bina marga",
+              "kebinamargaan",
+              "cipta karya",
+              "keciptakaryaan",
+              "sumber daya air",
+              "sda",
+              "pengairan",
+              "pju",
+              "penerangan jalan",
+              # Jalan, jembatan & konstruksi sipil
+              "jalan",
+              "ruas jalan",
+              "pelebaran jalan",
+              "rehabilitasi jalan",
+              "rekonstruksi jalan",
+              "pemeliharaan jalan",
+              "preservasi jalan",
+              "peningkatan jalan",
+              "hotmix",
+              "aspal",
+              "jembatan",
+              "rehabilitasi jembatan",
+              "penggantian jembatan",
+              "box culvert",
+              "gorong-gorong",
+              "tpt",
+              "talud",
+              "bronjong",
+              "drainase",
+              "irigasi",
+              "bendung",
+              "embung",
+              "sungai",
+              "tanggul",
+              "air baku",
+              "sanitasi",
+              # Gedung, tata ruang & konsultansi teknis
+              "gedung",
+              "bangunan gedung",
+              "renovasi",
+              "pembangunan",
+              "rehabilitasi",
+              "rekonstruksi",
+              "preservasi",
+              "rdtr",
+              "rtrw",
+              "perencanaan teknis",
+              "konsultan perencana",
+              "pengawasan",
+              "konsultan pengawas",
+              "supervisi",
+              "kajian teknis",
+              "studi kelayakan",
+              "konstruksi",
+              # Wilayah Cianjur
+              "cianjur",
+              "cipanas",
+              "pacet",
+              "ciranjang",
+              "haurwangi",
+              "sukaluyu",
+              "cibeber",
+              "cilaku",
+              "karangtengah",
+              "warungkondang",
+              "gekbrong",
+              "sukanagara",
+              "pagelaran",
+              "tanggeung",
+              "cibinong",
+              "sindangbarang",
+              "agrabinta",
+              "leles",
+              "campaka",
+              "campakamulya",
+              "sukareshmi",
+              "cikalongkulon",
+              "mande",
+              "bojongpicung",
+              "takokak",
+              "kadupandak",
+              "cijati",
+              "cikadu",
           ]
 
           putr_items = []
-          for row in raw_items if isinstance(raw_items, list) else []:
-              agency = pick_str(row, ["agency", "satker", "workUnit", "instansi", "LPSEAgency"], "")
-              title = pick_str(row, ["title", "name", "tenderName", "namaTender", "nama"], "")
+          for row in raw_items:
+              if not isinstance(row, dict):
+                  continue
+
+              title = pick_str(row, ["title", "name", "tenderName", "namaTender", "nama", "paket"], "")
+              row_blob = json.dumps(row, ensure_ascii=False).lower()
+
               if not title:
+                  title = pick_str(row, ["id", "code", "tenderId", "kodeTender"], "Paket LPSE Cianjur")
+
+              if not any(k in row_blob for k in putr_keywords):
                   continue
 
-              haystack = f"{agency} {title}".lower()
-
-              # Tolak jika jelas milik dinas lain dan tidak ada penanda PUTR
-              if any(ex in haystack for ex in exclude_markers) and not any(m in haystack for m in putr_markers):
-                  continue
-
-              # Terima jika ada penanda eksplisit Dinas PUTR / Pekerjaan Umum dan Tata Ruang
-              if not any(m in haystack for m in putr_markers):
-                  continue
-
-              tahapan = pick_str(row, ["stage", "status", "tahapan"], "Proses Pengadaan")
+              tahapan = pick_str(row, ["stage", "status", "tahapan", "phase"], "Proses Pengadaan")
               gagal_ulang = any(w in f"{title} {tahapan}".lower() for w in ["gagal", "ulang"])
 
               putr_items.append({
-                  "kode": pick_str(row, ["id", "code", "tenderId", "kodeTender", "kode"], ""),
-                  "tanggal": pick_str(row, ["deadline", "endDate", "updatedAt", "tanggal"], "2026"),
+                  "kode": pick_str(row, ["id", "code", "tenderId", "kodeTender", "kode", "tenderCode"], ""),
+                  "tanggal": pick_str(row, ["deadline", "endDate", "updatedAt", "tanggal", "date"], "2026"),
                   "nama": title,
-                  "bidang": infer_bidang(f"{title} {agency}"),
-                  "jenis": pick_str(row, ["category", "procurementType", "jenis"], "Tender"),
+                  "bidang": infer_bidang(row_blob),
+                  "jenis": pick_str(row, ["category", "procurementType", "jenis", "type"], "Tender"),
                   "tahapan": tahapan,
-                  "pagu": pick_int(row, ["pagu", "paguIdr", "ceiling", "budget"], 0),
-                  "hps": pick_int(row, ["hps", "hpsIdr", "ownerEstimate", "oe"], 0),
+                  "pagu": pick_int(row, ["pagu", "paguIdr", "ceiling", "budget", "paguAnggaran"], 0),
+                  "hps": pick_int(row, ["hps", "hpsIdr", "ownerEstimate", "oe", "nilaiHps"], 0),
                   "penawaran": pick_int(row, ["bid", "winningBid", "penawaran", "lowestBid"], 0),
-                  "peserta": pick_int(row, ["participantsCount", "participants", "peserta"], 0),
+                  "peserta": pick_int(row, ["participantsCount", "participants", "peserta", "totalParticipants"], 0),
                   "adendum": pick_int(row, ["addendumCount", "adendum"], 0),
                   "gagalUlang": gagal_ulang,
               })
+
+          # Jika filter kata kunci menghasilkan 0 padahal raw_items ada, simpan seluruh raw_items asli dari cianjurkab
+          if not putr_items and raw_items:
+              for row in raw_items:
+                  if not isinstance(row, dict):
+                      continue
+                  title = pick_str(row, ["title", "name", "tenderName", "namaTender", "nama"], "")
+                  if not title:
+                      title = pick_str(row, ["id", "code", "tenderId"], "Paket LPSE Cianjur")
+                  tahapan = pick_str(row, ["stage", "status", "tahapan"], "Proses Pengadaan")
+                  putr_items.append({
+                      "kode": pick_str(row, ["id", "code", "tenderId", "kodeTender", "kode"], ""),
+                      "tanggal": pick_str(row, ["deadline", "endDate", "updatedAt", "tanggal"], "2026"),
+                      "nama": title,
+                      "bidang": infer_bidang(json.dumps(row, ensure_ascii=False).lower()),
+                      "jenis": pick_str(row, ["category", "procurementType", "jenis"], "Tender"),
+                      "tahapan": tahapan,
+                      "pagu": pick_int(row, ["pagu", "paguIdr", "ceiling", "budget"], 0),
+                      "hps": pick_int(row, ["hps", "hpsIdr", "ownerEstimate", "oe"], 0),
+                      "penawaran": pick_int(row, ["bid", "winningBid", "penawaran", "lowestBid"], 0),
+                      "peserta": pick_int(row, ["participantsCount", "participants", "peserta"], 0),
+                      "adendum": pick_int(row, ["addendumCount", "adendum"], 0),
+                      "gagalUlang": any(w in f"{title} {tahapan}".lower() for w in ["gagal", "ulang"]),
+                  })
 
           repo = Path(".")
           json_path = repo / "public" / "data" / "data-putr.json"
@@ -162,11 +281,11 @@ jobs:
 
           wib = timezone(timedelta(hours=7))
           existing["updatedAt"] = datetime.now(wib).isoformat()
-          existing["source"] = "LPSE Kabupaten Cianjur (cianjurkab) — Khusus Dinas PUTR"
+          existing["source"] = "Apify LPSE Scraper (cianjurkab) — Data Asli"
           existing["items"] = putr_items
 
           json_path.write_text(json.dumps(existing, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-          print(f"Total item cianjurkab: {len(raw_items)} | Lolos filter Dinas PUTR: {len(putr_items)}")
+          print(f"Total item cianjurkab: {len(raw_items)} | Item tersimpan: {len(putr_items)}")
           EOF
 
       - name: Commit and Push JSON
@@ -177,6 +296,6 @@ jobs:
           if git diff --staged --quiet; then
             echo "Tidak ada perubahan pada public/data/data-putr.json."
           else
-            git commit -m "chore(data): sync Cianjur Dinas PUTR data [skip ci]"
+            git commit -m "chore(data): sync Cianjur LPSE data [skip ci]"
             git push origin main
           fi
