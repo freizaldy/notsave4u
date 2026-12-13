@@ -1,28 +1,182 @@
-name: Auto Sync LPSE PUTR Cianjur
+name: Sync Cianjur Dinas PUTR via Apify
 
 on:
   schedule:
-    - cron: '0 0 * * *' # Otomatis setiap hari jam 07:00 WIB
-  workflow_dispatch:    # Tombol jalankan manual di tab Actions
+    - cron: '0 0 * * *' # Jalan otomatis tiap hari jam 07:00 WIB (00:00 UTC)
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
-  sync-lpse:
+  sync-cianjur-putr:
     runs-on: ubuntu-latest
+    env:
+      APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Tes & Tarik Status LPSE Kabupaten Cianjur
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Fetch LPSE Cianjur & Filter Dinas PUTR
         run: |
-          HTTP_CODE=$(curl -s -o /tmp/lpse.html -w "%{http_code}" \
-            -A "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36" \
-            "https://spse.inaproc.id/cianjurkab/lelang")
-          echo "Status HTTP dari LPSE Cianjur: $HTTP_CODE"
-          if [ "$HTTP_CODE" != "200" ]; then
-            echo "INFO: Server LPSE memblokir IP datacenter GitHub (HTTP $HTTP_CODE). Data lokal tetap aman."
-            exit 0
+          python3 - <<'EOF'
+          import json
+          import os
+          import urllib.parse
+          import urllib.request
+          from datetime import datetime, timezone, timedelta
+          from pathlib import Path
+
+          token = (os.environ.get("APIFY_TOKEN") or "").strip()
+          if not token:
+              raise RuntimeError("APIFY_TOKEN belum diatur di GitHub Secrets.")
+
+          url = (
+              "https://api.apify.com/v2/acts/"
+              "nusantara-data-tools~indonesia-lpse-tenders/run-sync-get-dataset-items?token="
+              + urllib.parse.quote(token)
+          )
+
+          payload_input = {
+              "lpseSites": ["cianjurkab"],
+              "keywords": [],
+              "onlyOpen": False,
+              "category": "all",
+              "fiscalYear": 2026,
+              "includeDetails": True,
+              "onlyNewSinceLastRun": False,
+              "maxItems": 150,
+              "maxPagesPerSite": 15,
+              "proxyConfiguration": {
+                  "useApifyProxy": True,
+                  "apifyProxyGroups": ["RESIDENTIAL"],
+                  "apifyProxyCountry": "ID"
+              }
+          }
+
+          req = urllib.request.Request(
+              url,
+              data=json.dumps(payload_input).encode("utf-8"),
+              headers={"Content-Type": "application/json"},
+              method="POST"
+          )
+
+          with urllib.request.urlopen(req, timeout=240) as resp:
+              raw_items = json.loads(resp.read().decode("utf-8"))
+
+          def pick_str(d, keys, default=""):
+              for k in keys:
+                  v = d.get(k)
+                  if isinstance(v, str) and v.strip():
+                      return v.strip()
+              return default
+
+          def pick_int(d, keys, default=0):
+              for k in keys:
+                  v = d.get(k)
+                  if isinstance(v, (int, float)):
+                      return int(v)
+                  if isinstance(v, str):
+                      digits = "".join(ch for ch in v if ch.isdigit())
+                      if digits:
+                          return int(digits)
+              return default
+
+          def infer_bidang(text):
+              t = text.lower()
+              if any(w in t for w in ["jalan", "jembatan", "preservasi", "rekonstruksi", "tpt", "bina marga"]):
+                  return "Bina Marga"
+              if any(w in t for w in ["irigasi", "sungai", "embung", "bendung", "sda", "sumber daya air", "air baku"]):
+                  return "Sumber Daya Air"
+              if any(w in t for w in ["tata ruang", "rdtr", "rtrw", "zonasi"]):
+                  return "Tata Ruang"
+              return "Cipta Karya"
+
+          # Frasa yang mengonfirmasi instansi / satker Dinas Pekerjaan Umum dan Tata Ruang
+          putr_markers = [
+              "dinas pekerjaan umum dan tata ruang",
+              "pekerjaan umum dan tata ruang",
+              "dinas putr",
+              "putr kab. cianjur",
+              "putr kabupaten cianjur",
+              "putr cianjur",
+          ]
+
+          # Kata kunci dinas/instansi lain yang harus disingkirkan jika tidak terkait PUTR
+          exclude_markers = [
+              "dinas kesehatan", "rsud", "puskesmas", "dinas pendidikan",
+              "dinas perikanan", "dinas pertanian", "dinas perhubungan",
+              "dinas sosial", "dinas lingkungan hidup", "dprd", "sekretariat"
+          ]
+
+          putr_items = []
+          for row in raw_items if isinstance(raw_items, list) else []:
+              agency = pick_str(row, ["agency", "satker", "workUnit", "instansi", "LPSEAgency"], "")
+              title = pick_str(row, ["title", "name", "tenderName", "namaTender", "nama"], "")
+              if not title:
+                  continue
+
+              haystack = f"{agency} {title}".lower()
+
+              # Tolak jika jelas milik dinas lain dan tidak ada penanda PUTR
+              if any(ex in haystack for ex in exclude_markers) and not any(m in haystack for m in putr_markers):
+                  continue
+
+              # Terima jika ada penanda eksplisit Dinas PUTR / Pekerjaan Umum dan Tata Ruang
+              if not any(m in haystack for m in putr_markers):
+                  continue
+
+              tahapan = pick_str(row, ["stage", "status", "tahapan"], "Proses Pengadaan")
+              gagal_ulang = any(w in f"{title} {tahapan}".lower() for w in ["gagal", "ulang"])
+
+              putr_items.append({
+                  "kode": pick_str(row, ["id", "code", "tenderId", "kodeTender", "kode"], ""),
+                  "tanggal": pick_str(row, ["deadline", "endDate", "updatedAt", "tanggal"], "2026"),
+                  "nama": title,
+                  "bidang": infer_bidang(f"{title} {agency}"),
+                  "jenis": pick_str(row, ["category", "procurementType", "jenis"], "Tender"),
+                  "tahapan": tahapan,
+                  "pagu": pick_int(row, ["pagu", "paguIdr", "ceiling", "budget"], 0),
+                  "hps": pick_int(row, ["hps", "hpsIdr", "ownerEstimate", "oe"], 0),
+                  "penawaran": pick_int(row, ["bid", "winningBid", "penawaran", "lowestBid"], 0),
+                  "peserta": pick_int(row, ["participantsCount", "participants", "peserta"], 0),
+                  "adendum": pick_int(row, ["addendumCount", "adendum"], 0),
+                  "gagalUlang": gagal_ulang,
+              })
+
+          repo = Path(".")
+          json_path = repo / "public" / "data" / "data-putr.json"
+          json_path.parent.mkdir(parents=True, exist_ok=True)
+
+          existing = {}
+          if json_path.exists():
+              try:
+                  existing = json.loads(json_path.read_text(encoding="utf-8"))
+              except Exception:
+                  existing = {}
+
+          wib = timezone(timedelta(hours=7))
+          existing["updatedAt"] = datetime.now(wib).isoformat()
+          existing["source"] = "LPSE Kabupaten Cianjur (cianjurkab) — Khusus Dinas PUTR"
+          existing["items"] = putr_items
+
+          json_path.write_text(json.dumps(existing, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+          print(f"Total item cianjurkab: {len(raw_items)} | Lolos filter Dinas PUTR: {len(putr_items)}")
+          EOF
+
+      - name: Commit and Push JSON
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add public/data/data-putr.json
+          if git diff --staged --quiet; then
+            echo "Tidak ada perubahan pada public/data/data-putr.json."
+          else
+            git commit -m "chore(data): sync Cianjur Dinas PUTR data [skip ci]"
+            git push origin main
           fi
-          echo "BERHASIL: Koneksi ke LPSE Cianjur terbuka (HTTP 200)!"
